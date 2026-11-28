@@ -14,12 +14,13 @@
 import openNextWorker from "./.open-next/worker.js";
 import type { CloudflareEnv, D1DatabaseLike } from "./src/lib/bindings";
 import { runCron } from "./src/lib/cron";
+import { deliverEventWebhook } from "./src/lib/events";
 import { deliverBatch } from "./src/lib/push/fanout";
 import { D1Store } from "./src/lib/store";
-import type { PushBatchMessage } from "./src/lib/types";
+import type { QueueMessageBody } from "./src/lib/types";
 
 interface QueueMessage {
-  body: PushBatchMessage;
+  body: QueueMessageBody;
   ack(): void;
   retry(): void;
 }
@@ -41,7 +42,11 @@ const worker = {
     const store = new D1Store(env.DB);
     for (const message of batch.messages) {
       try {
-        await deliverBatch(store, message.body);
+        if (message.body.kind === "event") {
+          await deliverEventWebhook(store, message.body);
+        } else {
+          await deliverBatch(store, message.body);
+        }
         message.ack();
       } catch {
         message.retry();

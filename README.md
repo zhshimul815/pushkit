@@ -104,13 +104,16 @@ One PushKit install runs push for every site you own. Each site has:
 
 Integration per site is one script tag plus one file — see [Website Integration](#website-integration).
 
-### Opt-In Prompt — Styles, Languages, A/B Tests, Welcome Push
+### Subscribe Widget — Languages, A/B Tests, Welcome Push
 
-- **Three prompt styles** per site: banner card, top bar, or a floating bell button.
-- **Languages:** the SDK ships built-in prompt texts in **Bangla, Hindi, Spanish, and Portuguese** and picks by the visitor's browser language; per-language overrides are editable as JSON in the site settings.
+- **A bell widget, then the browser's own prompt:** the SDK places a floating bell button (bottom-left or bottom-right, per site — or hidden entirely, if the owner prefers the timed card only). The card opens on click, or automatically after a delay / scroll depth you set (once per reader, never again after they close it). Clicking its button shows the **browser's native permission prompt** — PushKit draws no fake permission UI. Only the card texts are editable.
+- **Languages:** the SDK ships built-in widget texts in **Bangla, Hindi, Spanish, and Portuguese** and picks by the visitor's browser language; per-language overrides are editable as JSON in the site settings.
 - **A/B testing:** enable the 50/50 split and set a Variant B title/body — new subscribers are attributed to a variant and the overview shows opt-ins per variant.
 - **Welcome notification:** an optional title/body/URL sent once to every brand-new subscriber, the moment they subscribe.
 - **Win-back audiences:** the SDK pings a visit once a day per browser, so the composer can target *subscribers not seen in 7 / 14 / 30+ days* — and the same signal powers the 180-day cleanup.
+- **Page-view trigger:** the card can also open after a reader has viewed N pages (owner-set), instead of a timer.
+- **Reader topics:** define topics per site (e.g. *Match reports, Transfer news*); readers pick theirs in the widget after subscribing and can change them from the bell anytime. Sending to a topic is the composer's tag filter (`topic:<name>` = `1`).
+- **Opt-in funnel:** the Overview shows widget cards shown → subscribed → dismissed for the last 30 days, with the opt-in rate. No per-event rows — batched daily counters, like everything else.
 
 ### Subscriber Management
 
@@ -118,9 +121,18 @@ The subscribers table lists every endpoint with site, country, browser, OS, devi
 
 Cleanup is automatic: any endpoint a push service reports as **404 / 410 Gone** is deleted during the send that discovers it, and subscribers not seen in **180 days** are purged by the daily cron. Endpoint values are masked in list APIs — full endpoints never render in the UI. Individual subscribers can be deleted from the table, and the owner can **export everything** (sites, subscribers with keys, campaigns, templates) as one JSON backup from Settings.
 
-**Migrating from OneSignal or PushEngage?** Subscriptions are cryptographically bound to the VAPID key they were created with, so no tool can file-import an audience and keep sending to it. PushKit does the honest version: import the old export CSV (Subscribers → Import) to store the audience as records, set *Migrating from* in the site settings, and the SDK **silently re-subscribes returning visitors** under your keys — permission is already granted, so there is no prompt. The subscribers table shows each record flip from *Awaiting re-subscribe* to *Active* as your audience converts. The full guide is in the dashboard and in `docs/PLAN.md`.
+**Migrating from OneSignal or PushEngage?** Subscriptions are cryptographically bound to the VAPID key they were created with, so no tool can file-import an audience and keep sending to it. PushKit does the honest version: import the old export CSV (Subscribers → Import) to store the audience as records, set *Migrating from* in the site settings, and the SDK **silently re-subscribes returning visitors** under your keys — permission is already granted, so there is no prompt. The subscribers table shows each record flip from *Awaiting re-subscribe* to *Active* as your audience converts. The full guide is in the dashboard.
 
 ![Subscribers table](public/screenshots/subscribers-desktop.png)
+
+### Campaign Delivery Options
+
+- **Delivery lifetime (TTL):** per campaign — 1 hour to 4 weeks — how long the push service retries while a subscriber is offline.
+- **Keep on screen:** desktop notifications can stay until clicked or dismissed (`requireInteraction`).
+- **Local-time scheduling:** schedule once and every subscriber gets it at that time *in their own timezone* (the SDK records each subscriber's timezone at subscribe; a parent campaign fans out to one child per timezone via cron).
+- **Personalisation tokens:** `{{tag:plan}}`, `{{country}}`, `{{browser}}`, `{{os}}`, `{{device}}`, `{{language}}`, `{{timezone}}` in title, message or link are replaced per subscriber at send time.
+- **Send to one subscriber:** the campaigns API accepts `audience: { "subscriberId": "…" }` for transactional sends (order updates, account alerts) — exact target, no pacing limits.
+- **Outbound event webhooks:** set an events URL per site and PushKit POSTs signed JSON events (`subscriber.created`, `campaign.clicked`, `campaign.sent`) — HMAC-SHA256 in the `X-PushKit-Signature` header — for Zapier, Make, or your own backend.
 
 ### Templates
 
@@ -180,7 +192,7 @@ A key saved in Settings takes priority over the environment secret. Removing it 
 ```mermaid
 flowchart LR
     subgraph Sites["Your websites"]
-        SDK["sdk.js (7.1 KB)"]
+        SDK["sdk.js (11.2 KB)"]
         SW["sw.js"]
     end
     subgraph CF["Cloudflare Free Tier — one Worker (cloudflare-worker.ts)"]
@@ -236,12 +248,12 @@ Cron 03:00 ── purge subscribers not seen in 180 days
 | `src/lib/cron.ts` | Scheduled campaigns, RSS polling, purge |
 | `cloudflare-worker.ts` | Worker entry: `fetch` (Next.js) + `queue` + `scheduled` |
 | `migrations/` | D1 schema (`0001_initial.sql`, `0002_settings.sql`) |
-| `public/sdk.js` | Minified SDK (7.1 KB). Readable source: `sdk/sdk.js` |
+| `public/sdk.js` | Minified SDK (11.2 KB). Readable source: `sdk/sdk.js` |
 | `public/screenshots/` | Dashboard screenshots used on the landing page and here |
 | `wrangler.toml` | D1, R2, Queue (producer + consumer), Cron, vars |
 | `tests/webpush.roundtrip.ts` | Independent decrypt + JWT verify test |
 
-UI: Next.js (App Router) + TypeScript + Tailwind CSS v4 + shadcn/ui on Base UI, using the **@7ovr registry** (`components.json` → `"@7ovr": "https://7ovr.com/r/{name}.json"`). Installed blocks: `@7ovr/dashboard`, `@7ovr/app-shell-3`, `@7ovr/dashboard-1`, `@7ovr/charts-3`, `@7ovr/table-1`, `@7ovr/auth-8` (adapted — sign-up removed, OTP login), `@7ovr/error-1`, `@7ovr/error-2`, `@7ovr/header-2`, `@7ovr/features-1`, `@7ovr/features-3`, `@7ovr/faqs-2`, `@7ovr/footer-1`. Icons: Lucide React only. Research notes: [RESEARCH.md](RESEARCH.md).
+UI: Next.js (App Router) + TypeScript + Tailwind CSS v4 + shadcn/ui on Base UI, using the **@7ovr registry** (`components.json` → `"@7ovr": "https://7ovr.com/r/{name}.json"`). Installed blocks: `@7ovr/dashboard`, `@7ovr/app-shell-3`, `@7ovr/dashboard-1`, `@7ovr/charts-3`, `@7ovr/table-1`, `@7ovr/auth-8` (adapted — sign-up removed, OTP login), `@7ovr/error-1`, `@7ovr/error-2`, `@7ovr/header-2`, `@7ovr/features-1`, `@7ovr/features-3`, `@7ovr/faqs-2`, `@7ovr/footer-1`. Icons: Lucide React only.
 
 ## Deployment
 
@@ -259,12 +271,10 @@ npx wrangler login
 npx wrangler d1 create pushkit-db
 npm run db:migrate:remote
 
-# Queues (campaign delivery fan-out)
+# R2 + Queues
+npx wrangler r2 bucket create pushkit-media
 npx wrangler queues create pushkit-send
 npx wrangler queues create pushkit-dlq
-
-# Optional: R2 for direct image uploads (uncomment in wrangler.toml if enabled)
-# npx wrangler r2 bucket create pushkit-media
 ```
 
 Edit `wrangler.toml` → `[vars]`, then set the Resend secret (**before first deploy** — the first login code is delivered by email; verify the `EMAIL_FROM` domain in Resend first):
@@ -370,10 +380,10 @@ Sites, campaigns (incl. `fetch-metadata`), subscribers (+ `?export=csv`, `POST /
 | Queue operations | 10,000 / day | ~3 ops per message → ≈130,000 deliveries / day |
 | D1 rows written | 100,000 / day | Batched counters; ~1 write per 40 deliveries |
 | D1 storage | 500 MB | 1,000,000+ subscriber rows |
-| R2 storage | 10 GB | Notification images only |
+| R2 storage (optional) | 10 GB | Only if you enable image uploads |
 
 Exceeding a daily limit pauses that resource until the daily reset; no data is lost. Paid plans raise every limit without code changes.
 
 ## License
 
-[MIT License](LICENSE) — Copyright (c) 2026 PushKit contributors. Free for individuals, businesses, and developers to use, modify, distribute, and self-host.
+MIT — see [LICENSE](LICENSE).

@@ -26,6 +26,10 @@ interface CreateCampaignBody {
   action?: "send" | "schedule" | "draft" | "template";
   scheduledAt?: number;
   templateName?: string;
+  ttlSeconds?: number;
+  requireInteraction?: boolean;
+  localTime?: boolean;
+  localTarget?: string;
 }
 
 export async function POST(request: Request) {
@@ -63,6 +67,10 @@ export async function POST(request: Request) {
       return Response.json({ template }, { status: 201 });
     }
 
+    const localTime = action === "schedule" && body.localTime === true;
+    if (localTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.localTarget ?? "")) {
+      return jsonError("localTarget must be HH:MM (24h) for local-time scheduling", 400);
+    }
     const campaign: Campaign = {
       id: randomId(),
       site_id: body.siteId,
@@ -75,7 +83,7 @@ export async function POST(request: Request) {
       audience: body.audience ?? {},
       status: action === "schedule" ? "scheduled" : "draft",
       source: "manual",
-      scheduled_at: action === "schedule" ? (body.scheduledAt ?? null) : null,
+      scheduled_at: action === "schedule" ? (body.scheduledAt ?? Date.now()) : null,
       sent_count: 0,
       failed_count: 0,
       failed_gone: 0,
@@ -85,6 +93,12 @@ export async function POST(request: Request) {
       created_by: user.id,
       created_at: Date.now(),
       sent_at: null,
+      ttl_seconds: [3600, 86400, 259200, 604800, 2419200].includes(body.ttlSeconds ?? 86400) ? (body.ttlSeconds ?? 86400) : 86400,
+      require_interaction: body.requireInteraction ? 1 : 0,
+      local_time: localTime ? 1 : 0,
+      local_target: localTime ? (body.localTarget as string) : null,
+      local_sent_zones: null,
+      parent_id: null,
     };
     await store.createCampaign(campaign);
     if (action === "send") {

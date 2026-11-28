@@ -90,7 +90,11 @@ Cached: `Cache-Control: public, max-age=300, stale-while-revalidate=600`.
     "title": "Get updates", "body": "Subscribe to push notifications.",
     "allowLabel": "Allow", "denyLabel": "Not now",
     "delaySeconds": 5, "scrollPercent": null, "iconUrl": null,
-    "style": "banner",            // banner | bar | bell
+    "style": "bell",
+    "position": "left",         // left | right — widget corner
+    "bell": true,               // false = no floating bell; card can still auto-open
+    "pageviews": null,          // open the card after N page views (overrides delay/scroll)
+    "topics": [],               // owner-defined reader topics, e.g. ["Match reports"]
     "texts": null,                // optional per-locale overrides object
     "abEnabled": false, "bTitle": null, "bBody": null
   },
@@ -130,6 +134,14 @@ Add tags to an existing subscription. Origin-checked. Rate limit
 { "siteId": "…", "endpoint": "https://…", "tags": ["sports", "vip"] }
 ```
 
+### POST /api/public/prompt-event
+Opt-in funnel telemetry from the SDK (v1.3.0). Origin-checked; rate
+limit 60/min/IP. Counted into the site's daily stats — the Overview
+funnel compares these against new subscribers.
+```jsonc
+{ "siteId": "…", "event": "shown" }      // or "dismissed" → { "ok": true }
+```
+
 ### POST /api/public/visit
 "Subscriber is active" ping sent by the SDK at most once per day per
 browser. Powers win-back audiences. Origin-checked; writes only when
@@ -152,7 +164,7 @@ being subscribed — the WordPress plugin serves it automatically at
 `/pushkit-sw.js`.
 
 ### GET /sdk.js
-The browser SDK (7.1 KB minified). Embed:
+The browser SDK (6.9 KB minified). Embed:
 ```html
 <script src="https://push.example.com/sdk.js" data-site="SITE_ID" async></script>
 ```
@@ -227,6 +239,30 @@ Create and send / schedule / save a campaign.
   "action": "send",                // send | schedule | draft
   "scheduled_at": 1795250400000    // required for schedule (epoch ms)
 }
+```
+
+**Delivery options (v1.3.0)** — additional optional fields on the same call:
+
+```jsonc
+{
+  "ttlSeconds": 86400,             // 3600 | 86400 | 259200 | 604800 | 2419200 — push delivery lifetime
+  "requireInteraction": true,      // notification stays on screen until clicked/dismissed (desktop)
+  "localTime": true,               // with action "schedule": deliver in each subscriber's timezone
+  "localTarget": "09:00",          // HH:MM wall-clock target for localTime
+  "audience": { "subscriberId": "…" }  // transactional send to exactly one subscriber
+}
+```
+
+Title, body and URL support personalisation tokens, replaced per
+subscriber at send time: `{{tag:<key>}}`, `{{country}}`, `{{browser}}`,
+`{{os}}`, `{{device}}`, `{{language}}`, `{{timezone}}`.
+
+**Outbound event webhooks (v1.3.0):** if the site has an events webhook
+URL (Site Settings → Reader Topics & Event Webhooks), PushKit POSTs
+signed JSON events to it — `subscriber.created`, `campaign.clicked`,
+`campaign.sent` — with the HMAC-SHA256 signature of the raw body in the
+`X-PushKit-Signature` header (key: the site's webhook secret) and the
+event name in `X-PushKit-Event`.
 // 201 → { "campaign": { …, "target_count": 88 }, "targets": 88 }
 ```
 `target_count` is computed by the audience query at send time and

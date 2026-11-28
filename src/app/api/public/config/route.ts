@@ -9,9 +9,7 @@ export async function OPTIONS(request: Request) {
 
 /** Public per-site config for sdk.js. Contains the VAPID public key only. */
 export async function GET(request: Request) {
-  const origin = request.headers.get("origin");
-  const headers = corsHeaders(origin);
-
+  const headers = corsHeaders(request.headers.get("origin"));
   try {
     const siteId = new URL(request.url).searchParams.get("siteId");
     if (!siteId) return jsonError("siteId required", 400, headers);
@@ -34,7 +32,14 @@ export async function GET(request: Request) {
         delaySeconds: site.prompt_delay_seconds,
         scrollPercent: site.prompt_scroll_percent,
         iconUrl: site.icon_url,
-        style: site.prompt_style || "banner",
+        style: "bell",
+        position: site.prompt_position || "left",
+        bell: site.widget_bell !== 0,
+        pageviews: site.prompt_pageviews,
+        topics: (() => {
+          try { const t = site.topics ? JSON.parse(site.topics) : []; return Array.isArray(t) ? t.filter((x) => typeof x === "string") : []; }
+          catch { return []; }
+        })(),
         texts,
         abEnabled: site.prompt_ab_enabled === 1,
         bTitle: site.prompt_b_title,
@@ -45,7 +50,7 @@ export async function GET(request: Request) {
     return Response.json(config, {
       headers: {
         ...headers,
-        // Optimization O4: repeat page views are served from the CDN cache.
+        // Repeat page views are served from the CDN cache.
         "Cache-Control": "public, max-age=300, stale-while-revalidate=600",
       },
     });

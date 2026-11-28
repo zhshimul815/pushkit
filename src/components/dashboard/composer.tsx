@@ -41,6 +41,10 @@ export function Composer({
   const [inactiveDays, setInactiveDays] = useState("");
   const [utm, setUtm] = useState({ source: "pushkit", medium: "push", campaign: "" });
   const [scheduledAt, setScheduledAt] = useState("");
+  const [ttlSeconds, setTtlSeconds] = useState("86400");
+  const [requireInteraction, setRequireInteraction] = useState(false);
+  const [localTime, setLocalTime] = useState(false);
+  const [localTarget, setLocalTarget] = useState("09:00");
   const [preview, setPreview] = useState<PreviewKind>("android");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -81,7 +85,6 @@ export function Composer({
     setStatus("Metadata loaded");
   }
 
-
   function buildPayload(action: "send" | "schedule" | "draft" | "template") {
     return {
       siteId,
@@ -102,6 +105,10 @@ export function Composer({
       action,
       scheduledAt: scheduledAt ? new Date(scheduledAt).getTime() : undefined,
       templateName: title,
+      ttlSeconds: Number(ttlSeconds),
+      requireInteraction,
+      localTime: action === "schedule" && localTime,
+      localTarget: action === "schedule" && localTime ? localTarget : undefined,
     };
   }
 
@@ -230,25 +237,13 @@ export function Composer({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Icon (URL)</Label>
-              <Input
-                value={iconUrl}
-                onChange={(e) => setIconUrl(e.target.value)}
-                placeholder="https://example.com/icon.png"
-              />
-              <p className="text-xs text-muted-foreground">
-                Paste any public icon URL, or let Fetch URL Metadata fill it.
-              </p>
+              <Input value={iconUrl} onChange={(e) => setIconUrl(e.target.value)} placeholder="https://example.com/icon.png" />
+              <p className="text-xs text-muted-foreground">Paste any public icon URL, or let Fetch URL Metadata fill it.</p>
             </div>
             <div className="space-y-2">
               <Label>Hero Image (URL)</Label>
-              <Input
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
-                placeholder="https://example.com/hero.jpg"
-              />
-              <p className="text-xs text-muted-foreground">
-                Paste any public image URL (WordPress, CDN, Unsplash), or auto-fetch.
-              </p>
+              <Input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="https://example.com/hero.jpg" />
+              <p className="text-xs text-muted-foreground">Paste any public image URL (WordPress, CDN, Unsplash), or auto-fetch.</p>
             </div>
           </div>
 
@@ -335,16 +330,60 @@ export function Composer({
             </label>
           </div>
 
-          <div className="space-y-2 border-t pt-4">
+          <div className="space-y-3 border-t pt-4">
             <Label>Schedule (for Schedule action)</Label>
-            <Input type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={localTime} onChange={(e) => setLocalTime(e.target.checked)} className="size-4" />
+              Deliver at each subscriber&apos;s local time
+            </label>
+            {localTime ? (
+              <div className="space-y-1">
+                <Input type="time" value={localTarget} onChange={(e) => setLocalTarget(e.target.value)} />
+                <p className="text-xs text-muted-foreground">
+                  Every subscriber gets it at this time in their own timezone, starting today.
+                  Subscribers without a known timezone are skipped.
+                </p>
+              </div>
+            ) : (
+              <Input type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
+            )}
+          </div>
+
+          <div className="space-y-3 border-t pt-4">
+            <h3 className="text-sm font-medium">Delivery options</h3>
+            <div className="space-y-2">
+              <Label>Keep trying to deliver for</Label>
+              <select className="h-9 w-full rounded-md border bg-background px-3 text-sm" value={ttlSeconds} onChange={(e) => setTtlSeconds(e.target.value)}>
+                <option value="3600">1 hour</option>
+                <option value="86400">1 day</option>
+                <option value="259200">3 days</option>
+                <option value="604800">1 week</option>
+                <option value="2419200">4 weeks</option>
+              </select>
+              <p className="text-xs text-muted-foreground">
+                How long the push service retries while a subscriber is offline.
+              </p>
+            </div>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" checked={requireInteraction} onChange={(e) => setRequireInteraction(e.target.checked)} className="mt-0.5 size-4" />
+              <span>
+                Keep on screen until clicked or dismissed
+                <span className="block text-xs text-muted-foreground">
+                  Desktop only — the notification does not fade away on its own.
+                </span>
+              </span>
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Personalisation: use {"{{tag:plan}}"}, {"{{country}}"}, {"{{browser}}"}, {"{{os}}"}, {"{{device}}"},
+              {" "}{"{{language}}"} or {"{{timezone}}"} in the title, message or link — replaced per subscriber at send time.
+            </p>
           </div>
 
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => submit("send")} disabled={busy || !title || !body || !url}>
               <Send className="size-4" /> Send Now
             </Button>
-            <Button variant="outline" onClick={() => submit("schedule")} disabled={busy || !scheduledAt}>
+            <Button variant="outline" onClick={() => submit("schedule")} disabled={busy || (localTime ? !localTarget : !scheduledAt)}>
               Schedule
             </Button>
             <Button variant="outline" onClick={() => submit("template")} disabled={busy || !title}>

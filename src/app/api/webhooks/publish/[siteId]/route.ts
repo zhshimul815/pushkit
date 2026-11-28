@@ -68,6 +68,12 @@ export async function POST(request: Request, { params }: Params) {
     created_by: null,
     created_at: Date.now(),
     sent_at: null,
+    ttl_seconds: 86400,
+    require_interaction: 0,
+    local_time: 0,
+    local_target: null,
+    local_sent_zones: null,
+    parent_id: null,
   };
   await store.createCampaign(campaign);
   const targets = await enqueueCampaign(store, campaign);

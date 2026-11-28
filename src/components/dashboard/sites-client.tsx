@@ -106,9 +106,14 @@ function SiteSettings({ site, isOwner }: { site: SiteView; isOwner: boolean }) {
     prompt_deny_label: site.prompt_deny_label,
     prompt_delay_seconds: site.prompt_delay_seconds,
     prompt_scroll_percent: site.prompt_scroll_percent ?? "",
+    prompt_pageviews: site.prompt_pageviews ?? "",
+    topics_text: (() => { try { const t = site.topics ? JSON.parse(site.topics) : []; return Array.isArray(t) ? t.join(", ") : ""; } catch { return ""; } })(),
+    events_webhook_url: site.events_webhook_url ?? "",
     rss_feed_url: site.rss_feed_url ?? "",
     rss_auto_push: site.rss_auto_push === 1,
-    prompt_style: site.prompt_style || "banner",
+    prompt_style: site.prompt_style || "bell",
+    prompt_position: site.prompt_position || "left",
+    widget_bell: site.widget_bell !== 0,
     prompt_texts: site.prompt_texts ?? "",
     prompt_ab_enabled: site.prompt_ab_enabled === 1,
     prompt_b_title: site.prompt_b_title ?? "",
@@ -131,6 +136,9 @@ function SiteSettings({ site, isOwner }: { site: SiteView; isOwner: boolean }) {
       body: JSON.stringify({
         ...form,
         prompt_scroll_percent: form.prompt_scroll_percent === "" ? null : Number(form.prompt_scroll_percent),
+        prompt_pageviews: form.prompt_pageviews === "" ? null : Number(form.prompt_pageviews),
+        topics: (() => { const list = String(form.topics_text).split(/[,\n]/).map((x) => x.trim()).filter(Boolean).slice(0, 12); return list.length ? JSON.stringify(list) : null; })(),
+        events_webhook_url: form.events_webhook_url || null,
         prompt_delay_seconds: Number(form.prompt_delay_seconds),
         max_per_day: Number(form.max_per_day),
         min_hours_between_sends: Number(form.min_hours_between_sends),
@@ -177,29 +185,36 @@ function SiteSettings({ site, isOwner }: { site: SiteView; isOwner: boolean }) {
     <form onSubmit={save} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-2">
-          <Label>Prompt title</Label>
+          <Label>Widget title</Label>
           <Input value={form.prompt_title} onChange={set("prompt_title")} />
         </div>
         <div className="space-y-2">
-          <Label>Prompt description</Label>
+          <Label>Widget message</Label>
           <Input value={form.prompt_body} onChange={set("prompt_body")} />
         </div>
         <div className="space-y-2">
-          <Label>Allow button label</Label>
+          <Label>Subscribe button label</Label>
           <Input value={form.prompt_allow_label} onChange={set("prompt_allow_label")} />
         </div>
         <div className="space-y-2">
-          <Label>Deny button label</Label>
-          <Input value={form.prompt_deny_label} onChange={set("prompt_deny_label")} />
-        </div>
-        <div className="space-y-2">
-          <Label>Trigger delay (seconds)</Label>
+          <Label>Auto-open card after (seconds)</Label>
           <Input type="number" min={0} value={form.prompt_delay_seconds} onChange={set("prompt_delay_seconds")} />
         </div>
         <div className="space-y-2">
-          <Label>Or trigger at scroll % (optional)</Label>
+          <Label>Or auto-open at scroll % (optional, overrides delay)</Label>
           <Input type="number" min={1} max={100} value={form.prompt_scroll_percent} onChange={set("prompt_scroll_percent")} placeholder="e.g. 50" />
         </div>
+        <div className="space-y-2">
+          <Label>Or auto-open after N page views (optional, overrides both)</Label>
+          <Input type="number" min={1} max={50} value={form.prompt_pageviews} onChange={set("prompt_pageviews")} placeholder="e.g. 3" />
+        </div>
+        <p className="text-xs text-muted-foreground sm:col-span-2">
+          Readers see a bell button on your site; the card above it opens when they click the bell,
+          or automatically after the delay / scroll point you set — once only, and never again for a
+          reader who closed it. Clicking the card&apos;s button shows the browser&apos;s own
+          permission prompt — its wording and design belong to the browser and cannot be changed by
+          any website. Only the card texts above are yours to edit.
+        </p>
       </div>
       <div className="grid gap-4 border-t pt-4 sm:grid-cols-2">
         <div className="space-y-2">
@@ -212,16 +227,23 @@ function SiteSettings({ site, isOwner }: { site: SiteView; isOwner: boolean }) {
         </label>
       </div>
       <div className="space-y-3 border-t pt-4">
-        <h4 className="text-sm font-medium">Prompt Style, Languages &amp; A/B Test</h4>
+        <h4 className="text-sm font-medium">Subscribe Widget, Languages &amp; A/B Test</h4>
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <Label>Prompt style</Label>
-            <select className={SELECT_CLASS} value={form.prompt_style} onChange={set("prompt_style")}>
-              <option value="banner">Banner card (top center)</option>
-              <option value="bar">Top bar</option>
-              <option value="bell">Bell button (bottom left)</option>
+            <Label>Widget position</Label>
+            <select className={SELECT_CLASS} value={form.prompt_position} onChange={set("prompt_position")}>
+              <option value="left">Bottom left</option>
+              <option value="right">Bottom right</option>
             </select>
           </div>
+          <label className="flex items-center gap-2 pt-6 text-sm">
+            <input type="checkbox" checked={form.widget_bell} onChange={set("widget_bell")} className="size-4" />
+            Show floating bell button
+          </label>
+          <p className="text-xs text-muted-foreground sm:col-span-2">
+            The bell is optional. Turn it off if you only want the timed card: with the bell hidden,
+            keep an auto-open delay or scroll trigger set above, otherwise readers get no way to subscribe.
+          </p>
           <label className="flex items-center gap-2 pt-6 text-sm">
             <input type="checkbox" checked={form.prompt_ab_enabled} onChange={set("prompt_ab_enabled")} className="size-4" />
             A/B test prompt text (50/50 split)
@@ -247,6 +269,30 @@ function SiteSettings({ site, isOwner }: { site: SiteView; isOwner: boolean }) {
           <p className="text-xs text-muted-foreground">
             The SDK already ships built-in Bangla, Hindi, Spanish and Portuguese prompt texts and
             picks by the visitor&apos;s browser language. Use this JSON to override any language.
+          </p>
+        </div>
+      </div>
+
+      <div className="space-y-3 border-t pt-4">
+        <h4 className="text-sm font-medium">Reader Topics &amp; Event Webhooks</h4>
+        <div className="space-y-2">
+          <Label>Topics readers can choose (comma-separated, optional)</Label>
+          <Input value={form.topics_text} onChange={set("topics_text")} placeholder="e.g. Match reports, Transfer news, Tutorials" />
+          <p className="text-xs text-muted-foreground">
+            After subscribing, readers pick their topics in the widget; subscribers can change them
+            anytime from the bell. Send to one topic in the composer with audience tag key
+            {" "}<span className="font-mono">topic:Match reports</span> and value <span className="font-mono">1</span>.
+            Leave empty to turn topics off.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <Label>Event webhook URL (optional)</Label>
+          <Input value={form.events_webhook_url} onChange={set("events_webhook_url")} placeholder="https://your-server.example.com/pushkit-events" />
+          <p className="text-xs text-muted-foreground">
+            PushKit POSTs JSON events — subscriber.created, campaign.clicked, campaign.sent — to this
+            URL, signed with your site&apos;s webhook secret (HMAC-SHA256 in the
+            {" "}<span className="font-mono">X-PushKit-Signature</span> header). Use it to feed Zapier,
+            Make, or your own backend.
           </p>
         </div>
       </div>
@@ -400,7 +446,7 @@ export function SiteCard({
         </section>
 
         <section className="border-t pt-4">
-          <h3 className="mb-3 text-sm font-medium">Opt-In Prompt &amp; Auto-Push</h3>
+          <h3 className="mb-3 text-sm font-medium">Subscribe Widget &amp; Auto-Push</h3>
           <SiteSettings site={site} isOwner={isOwner} />
         </section>
       </CardContent>

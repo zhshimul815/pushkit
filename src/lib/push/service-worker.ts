@@ -17,6 +17,7 @@ self.addEventListener("push", function (event) {
     badge: data.badge || undefined,
     image: data.image || undefined,
     tag: data.campaignId || undefined,
+    requireInteraction: data.requireInteraction === true,
     data: { url: data.url || "/", campaignId: data.campaignId || "", subscriberId: data.subscriberId || "", actions: data.actions || [] },
     actions: (data.actions || []).slice(0, 2).map(function (a, i) {
       return { action: "open-" + i, title: a.label };

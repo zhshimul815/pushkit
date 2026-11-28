@@ -102,12 +102,6 @@ both cron triggers (`*/5` campaigns + RSS, daily 03:00 UTC purge).
       capacity numbers approach ~130K pushes/day; the step after that
       is Workers Paid ($5/mo, ≈13M pushes/mo) — no code change needed.
 
-## 10. Launch distribution (assets ready in `docs/distribution/`)
-
-- [ ] Submit the WordPress plugin (`wordpress-org.md`)
-- [ ] Open the awesome-selfhosted PR (`awesome-selfhosted.md`)
-- [ ] Product Hunt launch (`product-hunt.md`)
-- [ ] Publish the "alternative" articles (`alternatives-content.md`)
 
 ## Troubleshooting quick hits
 
@@ -117,4 +111,4 @@ both cron triggers (`*/5` campaigns + RSS, daily 03:00 UTC purge).
 | Magic link lands on localhost | `NEXT_PUBLIC_APP_URL` still the placeholder — fix and redeploy. |
 | Prompt never appears on your site | Service worker not at the site root, or the site domain in PushKit doesn't match the page's origin (subdomains are allowed). |
 | Campaigns stuck "queued" | Queue consumer not running — check `wrangler queues list` shows a consumer for `pushkit-send` on the `pushkit` worker. |
-| Subscribers imported but sends skip them | Expected: imported records become sendable only after those browsers re-subscribe via the SDK (VAPID key binding). See `docs/PLAN.md` G1. |
+| Subscribers imported but sends skip them | Expected: imported records become sendable only after those browsers re-subscribe via the SDK (VAPID key binding). |

@@ -31,10 +31,10 @@ const EDITABLE: (keyof Site)[] = [
   "prompt_delay_seconds", "prompt_scroll_percent",
   "rss_feed_url", "rss_auto_push",
   "migration_from", "welcome_enabled", "welcome_title", "welcome_body", "welcome_url",
-  "prompt_style", "prompt_texts", "prompt_ab_enabled", "prompt_b_title", "prompt_b_body",
+  "prompt_style", "prompt_position", "widget_bell", "prompt_pageviews", "topics", "events_webhook_url", "prompt_texts", "prompt_ab_enabled", "prompt_b_title", "prompt_b_body",
   "max_per_day", "min_hours_between_sends",
 ];
-const INT_FIELDS = new Set(["rss_auto_push", "welcome_enabled", "prompt_ab_enabled"]);
+const INT_FIELDS = new Set(["rss_auto_push", "welcome_enabled", "prompt_ab_enabled", "widget_bell"]);
 
 export async function PATCH(request: Request, { params }: Params) {
   const { id } = await params;

@@ -34,7 +34,9 @@ export interface Site {
   welcome_title: string | null;
   welcome_body: string | null;
   welcome_url: string | null;
-  prompt_style: string; // 'banner' | 'bell' | 'bar'
+  prompt_style: string; // legacy: banner | bell | bar — SDK now always renders the bell widget
+  prompt_position: string; // 'left' | 'right' — subscribe widget corner
+  widget_bell: number; // 1 = floating bell button shown, 0 = hidden (card can still auto-open)
   prompt_texts: string | null; // JSON {lang:{title,body,allow,deny}}
   prompt_ab_enabled: number;
   prompt_b_title: string | null;
@@ -43,6 +45,10 @@ export interface Site {
   min_hours_between_sends: number;
   rss_etag: string | null;
   rss_last_modified: string | null;
+  /* v1.3.0 (migration 0006) */
+  prompt_pageviews: number | null; // show widget card after N page views (overrides delay/scroll)
+  topics: string | null; // JSON string[] — reader-selectable topics (stored as topic:<name> tags)
+  events_webhook_url: string | null; // outbound event webhook destination
 }
 
 /** Public site config served to sdk.js — never includes private keys or secrets. */
@@ -59,6 +65,10 @@ export interface PublicSiteConfig {
     scrollPercent: number | null;
     iconUrl: string | null;
     style: string;
+    position: string;
+    bell: boolean;
+    pageviews: number | null;
+    topics: string[];
     texts: Record<string, { title: string; body: string; allow: string; deny: string }> | null;
     abEnabled: boolean;
     bTitle: string | null;
@@ -93,6 +103,9 @@ export interface Subscriber {
   received_total: number;
   clicks_total: number;
   prompt_variant: string | null;
+  /* v1.3.0 (migration 0006) */
+  timezone: string | null; // IANA zone from the browser, e.g. "Asia/Dhaka"
+  tz_offset: number | null; // minutes east of UTC at subscribe time (fallback)
 }
 
 export interface CampaignAction {
@@ -111,6 +124,10 @@ export interface AudienceFilter {
   engagedOnly?: boolean;
   /** Win-back: only subscribers not seen for at least this many days. */
   inactiveDays?: number;
+  /** Transactional send: exactly this subscriber (bypasses pacing/filters). */
+  subscriberId?: string;
+  /** Local-time child campaigns: only these IANA timezones. */
+  timezones?: string[];
 }
 
 export type CampaignStatus =
@@ -143,6 +160,13 @@ export interface Campaign {
   created_by: string | null;
   created_at: number;
   sent_at: number | null;
+  /* v1.3.0 (migration 0006) */
+  ttl_seconds: number; // push-service delivery lifetime (Web Push TTL header)
+  require_interaction: number; // 1 = notification stays until the reader interacts
+  local_time: number; // 1 = parent campaign: deliver at local_target in each subscriber's timezone
+  local_target: string | null; // "HH:MM" wall-clock target for local_time campaigns
+  local_sent_zones: string | null; // JSON string[] of timezones already fanned out
+  parent_id: string | null; // set on local-time child campaigns
 }
 
 export interface Template {
@@ -169,14 +193,26 @@ export interface PushPayload {
   campaignId?: string;
   subscriberId?: string;
   actions?: CampaignAction[];
+  requireInteraction?: boolean;
 }
 
 /** One Queue message: a batch of subscriber ids for one campaign. */
 export interface PushBatchMessage {
+  kind?: "batch";
   campaignId: string;
   siteId: string;
   subscriberIds: string[];
 }
+
+/** Outbound event webhook delivery, via the same queue. */
+export interface WebhookEventMessage {
+  kind: "event";
+  siteId: string;
+  event: "subscriber.created" | "campaign.clicked" | "campaign.sent";
+  data: Record<string, unknown>;
+}
+
+export type QueueMessageBody = PushBatchMessage | WebhookEventMessage;
 
 export interface OverviewStats {
   totalSubscribers: number;
@@ -191,4 +227,6 @@ export interface OverviewStats {
   services: { name: string; count: number }[];
   promptAb: { a: number; b: number };
   ctr30: { sent: number; clicks: number };
+  /** Opt-in funnel, last 30 days: widget cards shown → subscribed. */
+  funnel: { shown: number; dismissed: number; subscribed: number; optInRate: number };
 }

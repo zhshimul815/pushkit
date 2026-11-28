@@ -109,12 +109,12 @@ const FEATURES = [
   {
     icon: Globe,
     title: "Multi-Site Management",
-    body: "Run unlimited distinct websites and domains under a single deployment. Each site gets isolated VAPID key pairs, prompt styles, and subscriber databases.",
+    body: "Run unlimited distinct websites and domains under a single deployment. Each site gets its own VAPID key pair, widget settings, and subscriber list.",
   },
   {
     icon: MousePointerClick,
     title: "Custom Opt-In Prompts",
-    body: "Configure native banners, top bars, or bell widgets with custom delay and scroll triggers. Includes A/B variant testing and 4 built-in translations.",
+    body: "A floating bell widget with an editable subscribe card and delay, scroll, or page-view triggers. Includes reader topic choices, A/B variant testing, and 4 built-in translations.",
   },
   {
     icon: Trash2,
@@ -159,7 +159,7 @@ const FAQS = [
   {
     question: "Where does my subscriber data live?",
     answer:
-      "In the Cloudflare D1 database and R2 media bucket of your personal Cloudflare account. PushKit has no central tracking server, no telemetry phone-home, and no third-party access. You can export your subscribers as a CSV anytime.",
+      "In the Cloudflare D1 database of your personal Cloudflare account. PushKit has no central tracking server, no telemetry phone-home, and no third-party access. You can export your subscribers as a CSV anytime.",
   },
   {
     question: "How is this different from LaraPush?",
@@ -445,7 +445,7 @@ export default function LandingPage() {
                 </CardHeader>
                 <CardContent>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Manage 10, 20, or 50 websites under one unified login. Each site receives dedicated VAPID credentials, custom prompt styles, and separate campaign metrics at zero added charge.
+                    Manage 10, 20, or 50 websites under one unified login. Each site receives dedicated VAPID credentials, its own widget settings, and separate campaign metrics at zero added charge.
                   </p>
                 </CardContent>
               </Card>

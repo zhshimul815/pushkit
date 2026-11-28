@@ -206,6 +206,7 @@ export async function sendPush(
   payload: PushPayload,
   vapid: VapidKeys,
   subject: string,
+  options?: { ttlSeconds?: number },
 ): Promise<SendResult> {
   if (!isAllowedPushEndpoint(subscription.endpoint)) {
     return { outcome: "failed", status: 0, reason: "Endpoint host not allowed" };
@@ -224,7 +225,7 @@ export async function sendPush(
         "Content-Encoding": "aes128gcm",
         "Content-Type": "application/octet-stream",
         "Content-Length": String(body.length),
-        TTL: "86400",
+        TTL: String(Math.max(0, Math.min(options?.ttlSeconds ?? 86400, 2419200))),
         Urgency: "normal",
       },
       body: body as BodyInit,

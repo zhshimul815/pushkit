@@ -102,7 +102,10 @@ export interface Store {
   getTemplate(id: string): Promise<Template | null>;
   deleteTemplate(id: string): Promise<void>;
   // stats
-  bumpDaily(siteId: string, patch: { newSubscribers?: number; sent?: number; clicks?: number; subsA?: number; subsB?: number }): Promise<void>;
+  bumpDaily(siteId: string, patch: { newSubscribers?: number; sent?: number; clicks?: number; subsA?: number; subsB?: number; promptShown?: number; promptDismissed?: number }): Promise<void>;
+  getTagsForSubscribers(ids: string[]): Promise<Map<string, Record<string, string>>>;
+  listLocalParents(): Promise<Campaign[]>;
+  distinctSubscriberTimezones(siteId: string): Promise<string[]>;
   purgeExpiredSubscribers(olderThanMs: number): Promise<number>;
   // settings (key-value; secrets stored encrypted by the caller)
   getSetting(key: string): Promise<string | null>;
@@ -141,6 +144,12 @@ function mapCampaign(r: Row): Campaign {
     created_by: str(r.created_by),
     created_at: num(r.created_at),
     sent_at: r.sent_at == null ? null : num(r.sent_at),
+    ttl_seconds: r.ttl_seconds == null ? 86400 : num(r.ttl_seconds),
+    require_interaction: r.require_interaction == null ? 0 : num(r.require_interaction),
+    local_time: r.local_time == null ? 0 : num(r.local_time),
+    local_target: str(r.local_target),
+    local_sent_zones: str(r.local_sent_zones),
+    parent_id: str(r.parent_id),
   };
 }
 
@@ -187,6 +196,8 @@ function mapSite(r: Row): Site {
     welcome_body: str(r.welcome_body),
     welcome_url: str(r.welcome_url),
     prompt_style: String(r.prompt_style ?? "banner"),
+    prompt_position: String(r.prompt_position ?? "left"),
+    widget_bell: r.widget_bell == null ? 1 : Number(r.widget_bell),
     prompt_texts: str(r.prompt_texts),
     prompt_ab_enabled: num(r.prompt_ab_enabled),
     prompt_b_title: str(r.prompt_b_title),
@@ -195,6 +206,9 @@ function mapSite(r: Row): Site {
     min_hours_between_sends: num(r.min_hours_between_sends),
     rss_etag: str(r.rss_etag),
     rss_last_modified: str(r.rss_last_modified),
+    prompt_pageviews: r.prompt_pageviews == null ? null : num(r.prompt_pageviews),
+    topics: str(r.topics),
+    events_webhook_url: str(r.events_webhook_url),
   };
 }
 
@@ -223,6 +237,8 @@ function mapSubscriber(r: Row): Subscriber {
     received_total: num(r.received_total),
     clicks_total: num(r.clicks_total),
     prompt_variant: str(r.prompt_variant),
+    timezone: str(r.timezone),
+    tz_offset: r.tz_offset == null ? null : num(r.tz_offset),
   };
 }
 
@@ -359,7 +375,7 @@ export class D1Store implements Store {
     return results.map(mapSite);
   }
   async updateSite(id: string, patch: Partial<Site>) {
-    const allowed = ["name","domain","url","icon_url","prompt_title","prompt_body","prompt_allow_label","prompt_deny_label","prompt_delay_seconds","prompt_scroll_percent","rss_feed_url","rss_auto_push","last_pushed_guid","webhook_secret","vapid_public_key","vapid_private_key","migration_from","welcome_enabled","welcome_title","welcome_body","welcome_url","prompt_style","prompt_texts","prompt_ab_enabled","prompt_b_title","prompt_b_body","max_per_day","min_hours_between_sends","rss_etag","rss_last_modified"] as const;
+    const allowed = ["name","domain","url","icon_url","prompt_title","prompt_body","prompt_allow_label","prompt_deny_label","prompt_delay_seconds","prompt_scroll_percent","rss_feed_url","rss_auto_push","last_pushed_guid","webhook_secret","vapid_public_key","vapid_private_key","migration_from","welcome_enabled","welcome_title","welcome_body","welcome_url","prompt_style","prompt_position","widget_bell","prompt_pageviews","topics","events_webhook_url","prompt_texts","prompt_ab_enabled","prompt_b_title","prompt_b_body","max_per_day","min_hours_between_sends","rss_etag","rss_last_modified"] as const;
     const sets: string[] = [];
     const values: unknown[] = [];
     for (const key of allowed) {
@@ -376,11 +392,12 @@ export class D1Store implements Store {
   async upsertSubscriber(s: Subscriber, tags: Record<string, string>) {
     const existing = await this.db.prepare("SELECT id FROM subscribers WHERE endpoint = ?").bind(s.endpoint).first<Row>();
     await this.db.prepare(
-      `INSERT INTO subscribers (id, site_id, endpoint, p256dh, auth, country, browser, os, device, page_url, language, created_at, last_seen_at, deliverable, source, prompt_variant)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'sdk', ?)
+      `INSERT INTO subscribers (id, site_id, endpoint, p256dh, auth, country, browser, os, device, page_url, language, created_at, last_seen_at, deliverable, source, prompt_variant, timezone, tz_offset)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'sdk', ?, ?, ?)
        ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, last_seen_at = excluded.last_seen_at, page_url = excluded.page_url,
-         deliverable = 1, prompt_variant = COALESCE(excluded.prompt_variant, subscribers.prompt_variant)`,
-    ).bind(s.id, s.site_id, s.endpoint, s.p256dh, s.auth, s.country, s.browser, s.os, s.device, s.page_url, s.language, s.created_at, s.last_seen_at, s.prompt_variant).run();
+         deliverable = 1, prompt_variant = COALESCE(excluded.prompt_variant, subscribers.prompt_variant),
+         timezone = COALESCE(excluded.timezone, subscribers.timezone), tz_offset = COALESCE(excluded.tz_offset, subscribers.tz_offset)`,
+    ).bind(s.id, s.site_id, s.endpoint, s.p256dh, s.auth, s.country, s.browser, s.os, s.device, s.page_url, s.language, s.created_at, s.last_seen_at, s.prompt_variant, s.timezone, s.tz_offset).run();
     const id = existing ? String(existing.id) : s.id;
     for (const [key, value] of Object.entries(tags)) {
       await this.db.prepare(
@@ -401,12 +418,12 @@ export class D1Store implements Store {
     const now = Date.now();
     const insertStmt = this.db.prepare(
       `INSERT OR IGNORE INTO subscribers (id, site_id, endpoint, p256dh, auth, created_at, last_seen_at, deliverable, source, import_source)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'import', ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'import', ?)`,
     );
     for (let i = 0; i < rows.length; i += 50) {
       const slice = rows.slice(i, i + 50);
       const stmts = slice.map((row) =>
-        insertStmt.bind(randomId(), siteId, row.endpoint, row.p256dh, row.auth, now, now, importSource)
+        insertStmt.bind(randomId(), siteId, row.endpoint, row.p256dh, row.auth, now, now, importSource),
       );
       const batchRes = (await this.db.batch(stmts)) as { meta?: { changes?: number } }[];
       for (const res of batchRes) {
@@ -452,29 +469,35 @@ export class D1Store implements Store {
       const ids = rows.map((r) => r.id);
       const placeholders = ids.map(() => "?").join(",");
       const { results: tagRows } = await this.db.prepare(
-        `SELECT subscriber_id, key, value FROM subscriber_tags WHERE subscriber_id IN (${placeholders})`
+        `SELECT subscriber_id, key, value FROM subscriber_tags WHERE subscriber_id IN (${placeholders})`,
       ).bind(...ids).all<Row>();
       const tagMap = new Map<string, Record<string, string>>();
       for (const t of tagRows) {
         const subId = String(t.subscriber_id);
         let tags = tagMap.get(subId);
-        if (!tags) {
-          tags = {};
-          tagMap.set(subId, tags);
-        }
+        if (!tags) { tags = {}; tagMap.set(subId, tags); }
         tags[String(t.key)] = String(t.value);
       }
-      for (const row of rows) {
-        row.tags = tagMap.get(row.id) ?? {};
-      }
+      for (const row of rows) row.tags = tagMap.get(row.id) ?? {};
     }
     return { rows, total: num(totalRow?.c) };
   }
   async findSubscribersForAudience(siteId: string, audience: AudienceFilter) {
+    // Transactional single-subscriber send: exact target, no pacing/filters.
+    if (audience.subscriberId) {
+      const { results } = await this.db.prepare(
+        "SELECT id FROM subscribers WHERE id = ? AND site_id = ? AND deliverable = 1",
+      ).bind(audience.subscriberId, siteId).all<Row>();
+      return results.map((r) => String(r.id));
+    }
     const site = await this.getSite(siteId);
     const now = Date.now();
     const where = ["s.site_id = ?", "s.deliverable = 1"];
     const values: unknown[] = [siteId];
+    if (audience.timezones && audience.timezones.length) {
+      where.push(`s.timezone IN (${audience.timezones.map(() => "?").join(",")})`);
+      values.push(...audience.timezones);
+    }
     if (audience.country) { where.push("s.country = ?"); values.push(audience.country); }
     if (audience.device) { where.push("s.device = ?"); values.push(audience.device); }
     if (audience.browser) { where.push("s.browser = ?"); values.push(audience.browser); }
@@ -527,10 +550,11 @@ export class D1Store implements Store {
 
   async createCampaign(c: Campaign) {
     await this.db.prepare(
-      `INSERT INTO campaigns (id, site_id, title, body, url, icon_url, image_url, actions, audience, status, source, scheduled_at, target_count, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO campaigns (id, site_id, title, body, url, icon_url, image_url, actions, audience, status, source, scheduled_at, target_count, created_by, created_at, ttl_seconds, require_interaction, local_time, local_target, local_sent_zones, parent_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(c.id, c.site_id, c.title, c.body, c.url, c.icon_url, c.image_url, JSON.stringify(c.actions),
-      JSON.stringify(c.audience), c.status, c.source, c.scheduled_at, c.target_count, c.created_by, c.created_at).run();
+      JSON.stringify(c.audience), c.status, c.source, c.scheduled_at, c.target_count, c.created_by, c.created_at,
+      c.ttl_seconds, c.require_interaction, c.local_time, c.local_target, c.local_sent_zones, c.parent_id).run();
     return c;
   }
   async getCampaign(id: string) {
@@ -545,7 +569,7 @@ export class D1Store implements Store {
   }
   async updateCampaign(id: string, patch: Partial<Campaign>) {
     const simple: Record<string, unknown> = {};
-    for (const k of ["status", "scheduled_at", "sent_at", "target_count", "title", "body", "url"] as const) {
+    for (const k of ["status", "scheduled_at", "sent_at", "target_count", "title", "body", "url", "local_sent_zones"] as const) {
       if (k in patch) simple[k] = (patch as Row)[k] ?? null;
     }
     const sets = Object.keys(simple).map((k) => `${k} = ?`);
@@ -608,7 +632,7 @@ export class D1Store implements Store {
   }
   async listDueScheduled(now: number) {
     const { results } = await this.db.prepare(
-      "SELECT * FROM campaigns WHERE status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= ?",
+      "SELECT * FROM campaigns WHERE status = 'scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= ? AND (local_time IS NULL OR local_time = 0)",
     ).bind(now).all<Row>();
     return results.map(mapCampaign);
   }
@@ -631,17 +655,44 @@ export class D1Store implements Store {
     await this.db.prepare("DELETE FROM templates WHERE id = ?").bind(id).run();
   }
 
-  async bumpDaily(siteId: string, patch: { newSubscribers?: number; sent?: number; clicks?: number; subsA?: number; subsB?: number }) {
+  async bumpDaily(siteId: string, patch: { newSubscribers?: number; sent?: number; clicks?: number; subsA?: number; subsB?: number; promptShown?: number; promptDismissed?: number }) {
     const day = dayKey(Date.now());
     await this.db.prepare(
-      `INSERT INTO daily_stats (site_id, day, new_subscribers, sent, clicks, subs_a, subs_b) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO daily_stats (site_id, day, new_subscribers, sent, clicks, subs_a, subs_b, prompt_shown, prompt_dismissed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(site_id, day) DO UPDATE SET
          new_subscribers = new_subscribers + excluded.new_subscribers,
          sent = sent + excluded.sent,
          clicks = clicks + excluded.clicks,
          subs_a = subs_a + excluded.subs_a,
-         subs_b = subs_b + excluded.subs_b`,
-    ).bind(siteId, day, patch.newSubscribers ?? 0, patch.sent ?? 0, patch.clicks ?? 0, patch.subsA ?? 0, patch.subsB ?? 0).run();
+         subs_b = subs_b + excluded.subs_b,
+         prompt_shown = prompt_shown + excluded.prompt_shown,
+         prompt_dismissed = prompt_dismissed + excluded.prompt_dismissed`,
+    ).bind(siteId, day, patch.newSubscribers ?? 0, patch.sent ?? 0, patch.clicks ?? 0, patch.subsA ?? 0, patch.subsB ?? 0, patch.promptShown ?? 0, patch.promptDismissed ?? 0).run();
+  }
+  async getTagsForSubscribers(ids: string[]) {
+    const out = new Map<string, Record<string, string>>();
+    if (!ids.length) return out;
+    const placeholders = ids.map(() => "?").join(",");
+    const { results } = await this.db.prepare(
+      `SELECT subscriber_id, key, value FROM subscriber_tags WHERE subscriber_id IN (${placeholders})`,
+    ).bind(...ids).all<Row>();
+    for (const r of results) {
+      const id = String(r.subscriber_id);
+      (out.get(id) ?? out.set(id, {}).get(id)!)[String(r.key)] = String(r.value);
+    }
+    return out;
+  }
+  async listLocalParents() {
+    const { results } = await this.db.prepare(
+      "SELECT * FROM campaigns WHERE local_time = 1 AND parent_id IS NULL AND status = 'scheduled'",
+    ).all<Row>();
+    return results.map(mapCampaign);
+  }
+  async distinctSubscriberTimezones(siteId: string) {
+    const { results } = await this.db.prepare(
+      "SELECT DISTINCT timezone FROM subscribers WHERE site_id = ? AND deliverable = 1 AND timezone IS NOT NULL",
+    ).bind(siteId).all<Row>();
+    return results.map((r) => String(r.timezone));
   }
   async purgeExpiredSubscribers() {
     // Endpoint-level expiry is handled at send time (404/410). This purges
@@ -696,36 +747,36 @@ export class D1Store implements Store {
     const ctrRow = await this.db.prepare(
       "SELECT COALESCE(SUM(sent),0) AS s, COALESCE(SUM(clicks),0) AS c FROM daily_stats WHERE day >= ?",
     ).bind(dayKey(Date.now() - 30 * 864e5)).first<Row>().catch(() => null);
-    const [countries, devices, browsers, os] = await Promise.all([
-      breakdown("country"),
-      breakdown("device"),
-      breakdown("browser"),
-      breakdown("os"),
-    ]);
+    const funnelRow = await this.db.prepare(
+      "SELECT COALESCE(SUM(prompt_shown),0) AS shown, COALESCE(SUM(prompt_dismissed),0) AS dismissed, COALESCE(SUM(CASE WHEN prompt_shown > 0 THEN new_subscribers ELSE 0 END),0) AS subs FROM daily_stats WHERE day >= ?",
+    ).bind(dayKey(Date.now() - 30 * 864e5)).first<Row>().catch(() => null);
+    const fShown = num(funnelRow?.shown); const fSubs = num(funnelRow?.subs);
     return {
       totalSubscribers: total,
       newToday: num(todayRow?.c),
       notificationsSent: sent,
       averageCtr: sent > 0 ? Math.round((clicks / sent) * 1000) / 10 : 0,
-      series: (seriesRows ?? []).slice().reverse().map((r) => ({ day: String(r.day), subscribers: num(r.subs), sent: num(r.sent), clicks: num(r.clicks) })),
-      countries,
-      devices,
-      browsers,
-      os,
-      services: (svcRows ?? []).map((r) => ({ name: String(r.name), count: num(r.c) })),
+      series: seriesRows.reverse().map((r) => ({ day: String(r.day), subscribers: num(r.subs), sent: num(r.sent), clicks: num(r.clicks) })),
+      countries: await breakdown("country"),
+      devices: await breakdown("device"),
+      browsers: await breakdown("browser"),
+      os: await breakdown("os"),
+      services: svcRows.map((r) => ({ name: String(r.name), count: num(r.c) })),
       promptAb: { a: num(abRow?.a), b: num(abRow?.b) },
       ctr30: { sent: num(ctrRow?.s), clicks: num(ctrRow?.c) },
+      funnel: {
+        shown: fShown,
+        dismissed: num(funnelRow?.dismissed),
+        subscribed: fSubs,
+        optInRate: fShown > 0 ? Math.min(100, Math.round((fSubs / fShown) * 1000) / 10) : 0,
+      },
     };
   }
   async exportSubscribersCsv(siteId?: string) {
-    const { results } = siteId
-      ? await this.db.prepare("SELECT id, site_id, country, browser, os, device, page_url, created_at FROM subscribers WHERE site_id = ? ORDER BY created_at DESC LIMIT 100000").bind(siteId).all<Row>()
-      : await this.db.prepare("SELECT id, site_id, country, browser, os, device, page_url, created_at FROM subscribers ORDER BY created_at DESC LIMIT 100000").all<Row>();
+    const { rows } = await this.listSubscribers({ siteId, limit: 100000 });
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = ["id,site_id,country,browser,os,device,page_url,created_at"];
-    for (const r of results) {
-      lines.push([r.id, r.site_id, r.country, r.browser, r.os, r.device, r.page_url, new Date(num(r.created_at)).toISOString()].map(esc).join(","));
-    }
+    for (const r of rows) lines.push([r.id, r.site_id, r.country, r.browser, r.os, r.device, r.page_url, new Date(r.created_at).toISOString()].map(esc).join(","));
     return lines.join("\n");
   }
 }
@@ -740,7 +791,7 @@ export class MemoryStore implements Store {
   subscribers: Subscriber[] = [];
   campaigns: Campaign[] = [];
   templates: Template[] = [];
-  daily = new Map<string, { newSubscribers: number; sent: number; clicks: number }>();
+  daily = new Map<string, { newSubscribers: number; sent: number; clicks: number; promptShown: number; promptDismissed: number }>();
 
   constructor() {
     this.seed();
@@ -760,8 +811,9 @@ export class MemoryStore implements Store {
       rss_feed_url: null, rss_auto_push: 0, last_pushed_guid: null,
       created_by: owner.id, created_at: now - daysAgo * 864e5,
       migration_from: null, welcome_enabled: 0, welcome_title: null, welcome_body: null, welcome_url: null,
-      prompt_style: "banner", prompt_texts: null, prompt_ab_enabled: 0, prompt_b_title: null, prompt_b_body: null,
+      prompt_style: "bell", prompt_position: "left", widget_bell: 1, prompt_texts: null, prompt_ab_enabled: 0, prompt_b_title: null, prompt_b_body: null,
       max_per_day: 3, min_hours_between_sends: 0, rss_etag: null, rss_last_modified: null,
+      prompt_pageviews: null, topics: null, events_webhook_url: null,
     });
     this.sites.push(mkSite("site-demo-1", "Example Blog", "blog.example.com", 80));
     this.sites.push(mkSite("site-demo-2", "Example News", "news.example.com", 45));
@@ -787,15 +839,15 @@ export class MemoryStore implements Store {
         tags: i % 4 === 0 ? { plan: "reader" } : undefined,
         deliverable: 1, source: "sdk", import_source: null, last_clicked_at: null,
         last_sent_at: null, sent_day: null, sends_today: 0, received_total: 0, clicks_total: 0,
-        prompt_variant: null,
+        prompt_variant: null, timezone: "Asia/Dhaka", tz_offset: 360,
       });
       const key = `site-demo-1|${dayKey(created)}`;
-      const d = this.daily.get(key) ?? { newSubscribers: 0, sent: 0, clicks: 0 };
+      const d = this.daily.get(key) ?? { newSubscribers: 0, sent: 0, clicks: 0, promptShown: 0, promptDismissed: 0 };
       d.newSubscribers += 1;
       this.daily.set(key, d);
     }
     const mkCampaign = (id: string, title: string, sent: number, clicks: number, daysAgo: number, status: Campaign["status"]): Campaign => {
-      const d = this.daily.get(`site-demo-1|${dayKey(now - daysAgo * 864e5)}`) ?? { newSubscribers: 0, sent: 0, clicks: 0 };
+      const d = this.daily.get(`site-demo-1|${dayKey(now - daysAgo * 864e5)}`) ?? { newSubscribers: 0, sent: 0, clicks: 0, promptShown: 0, promptDismissed: 0 };
       d.sent += sent; d.clicks += clicks;
       this.daily.set(`site-demo-1|${dayKey(now - daysAgo * 864e5)}`, d);
       return {
@@ -805,6 +857,7 @@ export class MemoryStore implements Store {
         sent_count: sent, failed_count: Math.floor(sent * 0.02), failed_gone: Math.floor(sent * 0.012), failed_error: Math.floor(sent * 0.008), click_count: clicks,
         target_count: sent + Math.floor(sent * 0.02), created_by: owner.id,
         created_at: now - daysAgo * 864e5, sent_at: status === "sent" ? now - daysAgo * 864e5 : null,
+        ttl_seconds: 86400, require_interaction: 0, local_time: 0, local_target: null, local_sent_zones: null, parent_id: null,
       };
     };
     this.campaigns.push(
@@ -894,10 +947,14 @@ export class MemoryStore implements Store {
     return { rows: rows.slice(opts.offset ?? 0, (opts.offset ?? 0) + (opts.limit ?? 50)), total: rows.length };
   }
   async findSubscribersForAudience(siteId: string, audience: AudienceFilter) {
+    if (audience.subscriberId) {
+      return this.subscribers.filter((s) => s.id === audience.subscriberId && s.site_id === siteId && s.deliverable === 1).map((s) => s.id);
+    }
     const now = Date.now();
     const site = this.sites.find((x) => x.id === siteId);
     return this.subscribers.filter((s) =>
       s.site_id === siteId && s.deliverable === 1 &&
+      (!audience.timezones || (s.timezone !== null && audience.timezones.includes(s.timezone))) &&
       (!audience.country || s.country === audience.country) &&
       (!audience.device || s.device === audience.device) &&
       (!audience.browser || s.browser === audience.browser) &&
@@ -919,7 +976,7 @@ export class MemoryStore implements Store {
         country: null, browser: null, os: null, device: null, page_url: null, language: null,
         created_at: now, last_seen_at: now, deliverable: 0, source: "import", import_source: importSource,
         last_clicked_at: null, last_sent_at: null, sent_day: null, sends_today: 0, received_total: 0,
-        clicks_total: 0, prompt_variant: null,
+        clicks_total: 0, prompt_variant: null, timezone: null, tz_offset: null,
       });
       inserted++;
     }
@@ -993,7 +1050,7 @@ export class MemoryStore implements Store {
     return { sites: [...this.sites], subscribers: [...this.subscribers], campaigns: [...this.campaigns], templates: [...this.templates] };
   }
   async listDueScheduled(now: number) {
-    return this.campaigns.filter((c) => c.status === "scheduled" && c.scheduled_at !== null && c.scheduled_at <= now);
+    return this.campaigns.filter((c) => c.status === "scheduled" && c.scheduled_at !== null && c.scheduled_at <= now && c.local_time !== 1);
   }
 
   async createTemplate(t: Template) { this.templates.unshift(t); return t; }
@@ -1002,15 +1059,28 @@ export class MemoryStore implements Store {
   async deleteTemplate(id: string) { this.templates = this.templates.filter((t) => t.id !== id); }
 
   abTotals = { a: 0, b: 0 };
-  async bumpDaily(siteId: string, patch: { newSubscribers?: number; sent?: number; clicks?: number; subsA?: number; subsB?: number }) {
+  async bumpDaily(siteId: string, patch: { newSubscribers?: number; sent?: number; clicks?: number; subsA?: number; subsB?: number; promptShown?: number; promptDismissed?: number }) {
     const key = `${siteId}|${dayKey(Date.now())}`;
-    const d = this.daily.get(key) ?? { newSubscribers: 0, sent: 0, clicks: 0 };
+    const d = this.daily.get(key) ?? { newSubscribers: 0, sent: 0, clicks: 0, promptShown: 0, promptDismissed: 0 };
     d.newSubscribers += patch.newSubscribers ?? 0;
     d.sent += patch.sent ?? 0;
     d.clicks += patch.clicks ?? 0;
+    d.promptShown += patch.promptShown ?? 0;
+    d.promptDismissed += patch.promptDismissed ?? 0;
     this.daily.set(key, d);
     this.abTotals.a += patch.subsA ?? 0;
     this.abTotals.b += patch.subsB ?? 0;
+  }
+  async getTagsForSubscribers(ids: string[]) {
+    const out = new Map<string, Record<string, string>>();
+    for (const sub of this.subscribers) if (ids.includes(sub.id) && sub.tags) out.set(sub.id, sub.tags);
+    return out;
+  }
+  async listLocalParents() {
+    return this.campaigns.filter((c) => c.local_time === 1 && c.parent_id === null && c.status === "scheduled");
+  }
+  async distinctSubscriberTimezones(siteId: string) {
+    return [...new Set(this.subscribers.filter((s) => s.site_id === siteId && s.deliverable === 1 && s.timezone).map((s) => s.timezone as string))];
   }
   async purgeExpiredSubscribers() {
     const cutoff = Date.now() - 180 * 864e5;
@@ -1053,6 +1123,14 @@ export class MemoryStore implements Store {
       services: breakdown((s) => s.endpoint.includes("fcm.googleapis.com") ? "Chrome / FCM" : s.endpoint.includes("apple") ? "Apple" : "Other"),
       promptAb: { ...this.abTotals },
       ctr30: { sent: sentTotal, clicks: clickTotal },
+      funnel: (() => {
+        const since = dayKey(Date.now() - 30 * 864e5);
+        let shown = 0, dismissed = 0, subs = 0;
+        for (const [key, d] of this.daily.entries()) {
+          if (key.split("|")[1] >= since) { shown += d.promptShown; dismissed += d.promptDismissed; if (d.promptShown > 0) subs += d.newSubscribers; }
+        }
+        return { shown, dismissed, subscribed: subs, optInRate: shown > 0 ? Math.min(100, Math.round((subs / shown) * 1000) / 10) : 0 };
+      })(),
     };
   }
   async exportSubscribersCsv(siteId?: string) {

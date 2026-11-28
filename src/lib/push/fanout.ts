@@ -30,7 +30,26 @@ export function payloadForCampaign(campaign: Campaign, siteIcon: string | null, 
     campaignId: campaign.id,
     subscriberId,
     actions: campaign.actions.length ? campaign.actions : undefined,
+    requireInteraction: campaign.require_interaction === 1 ? true : undefined,
   };
+}
+
+/**
+ * Personalisation (v1.3.0): {{tag:key}} tokens plus built-ins
+ * {{country}} {{browser}} {{os}} {{device}} {{language}} {{timezone}}
+ * are replaced per subscriber. Unknown tags render as empty text.
+ * Campaigns without tokens keep the shared batch payload untouched.
+ */
+const TOKEN_RE = /\{\{(tag:[a-zA-Z0-9_:-]+|country|browser|os|device|language|timezone)\}\}/g;
+export function hasTokens(campaign: Campaign): boolean {
+  return TOKEN_RE.test(campaign.title) || TOKEN_RE.test(campaign.body) || TOKEN_RE.test(campaign.url);
+}
+export function renderTokens(text: string, sub: { country: string | null; browser: string | null; os: string | null; device: string | null; language: string | null; timezone: string | null }, tags: Record<string, string>): string {
+  return text.replace(TOKEN_RE, (_m, token: string) => {
+    if (token.startsWith("tag:")) return tags[token.slice(4)] ?? "";
+    const value = sub[token as keyof typeof sub];
+    return value ?? "";
+  }).replace(/  +/g, " ").trim();
 }
 
 /**
@@ -78,6 +97,10 @@ export async function deliverBatch(store: Store, message: PushBatchMessage): Pro
   const env = await getEnv();
   const subject = env.VAPID_SUBJECT ?? "mailto:admin@example.com";
   const basePayload = payloadForCampaign(campaign, site.icon_url);
+  const personalised = hasTokens(campaign);
+  const tagsBySub = personalised
+    ? await store.getTagsForSubscribers(subscribers.map((s) => s.id))
+    : new Map<string, Record<string, string>>();
 
   let sent = 0;
   let failed = 0;
@@ -85,11 +108,21 @@ export async function deliverBatch(store: Store, message: PushBatchMessage): Pro
   let error = 0;
   const deliveredIds: string[] = [];
   for (const sub of subscribers) {
+    const payload = personalised
+      ? {
+          ...basePayload,
+          subscriberId: sub.id,
+          title: renderTokens(campaign.title, sub, tagsBySub.get(sub.id) ?? {}),
+          body: renderTokens(campaign.body, sub, tagsBySub.get(sub.id) ?? {}),
+          url: renderTokens(campaign.url, sub, tagsBySub.get(sub.id) ?? {}),
+        }
+      : { ...basePayload, subscriberId: sub.id };
     const result = await sendPush(
       { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth },
-      { ...basePayload, subscriberId: sub.id },
+      payload,
       { publicKey: site.vapid_public_key, privateKey: site.vapid_private_key },
       subject,
+      { ttlSeconds: campaign.ttl_seconds },
     );
     if (result.outcome === "sent") {
       sent += 1;
@@ -111,5 +144,14 @@ export async function deliverBatch(store: Store, message: PushBatchMessage): Pro
   const fresh = await store.getCampaign(campaign.id);
   if (fresh && (fresh.sent_count + fresh.failed_count) >= fresh.target_count && fresh.target_count > 0) {
     await store.updateCampaign(campaign.id, { status: "sent", sent_at: Date.now() });
+    const { dispatchEvent } = await import("../events");
+    await dispatchEvent(store, site, "campaign.sent", {
+      campaignId: campaign.id,
+      title: campaign.title,
+      sent: fresh.sent_count,
+      failed: fresh.failed_count,
+      clicks: fresh.click_count,
+      parentId: campaign.parent_id,
+    });
   }
 }
